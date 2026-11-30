@@ -796,6 +796,10 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       const exportDays = DATA.export_lookback_days || 1095;
       const lookbackLabel = `${exportDays} days (3 years)`;
       const lines = [
+        `Below is a snapshot of Bitcoin data: on-chain, market structure, derivatives and macro.`,
+        `Look at it however you see fit and tell me what you think is going on.`,
+        `There is no required framework, format or conclusion. Weigh, question or ignore any metric, point out anything that looks contradictory or missing, and say how confident you are.`,
+        ``,
         `# Bitcoin On-Chain Metrics Snapshot`,
         `## Flags`,
         ...['onchainlab_mvrv', 'nvt_ratio_adj', 'sopr_usd_lth']
