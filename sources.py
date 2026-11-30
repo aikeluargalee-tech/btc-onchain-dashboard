@@ -17,6 +17,47 @@ FRED_CSV = "https://fred.stlouisfed.org/graph/fredgraph.csv"
 OKX_API = "https://www.okx.com/api/v5"
 DERIBIT_API = "https://www.deribit.com/api/v2/public"
 
+# Export window for "Copy metrics for AI" (days). Every range in the export states this window explicitly.
+EXPORT_LOOKBACK_DAYS = 1095
+# Cross-source comparisons only show sources whose latest point is within this many days of the freshest source.
+MAX_SOURCE_AGE_GAP_DAYS = 7
+
+# Curated data-quality notes. Written into data.json on every build so they survive clean-checkout rebuilds.
+# Keys are metric / source keys; "excluded" and "disputed" entries are hidden from rendered metric lists.
+METRIC_NOTES = {
+    "onchainlab_mvrv": {
+        "label": "OnChainLab MVRV",
+        "excluded": "stale \u2014 last 2026-10-16",
+        "flag": "OnChainLab MVRV excluded \u2014 stale (2026-10-16)",
+    },
+    "nvt_ratio_adj": {
+        "label": "Adjusted NVT",
+        "disputed": (
+            "CoreCharts' raw NVT divides market cap by USD value of spent inputs; adjusted NVT divides by "
+            "'adjusted transfer volume' (change-filtered, onchain_transfer_adj_usd). Both are daily (1d), unitless "
+            "ratios with no smoothing (smoothing exists only in the separate NVT Signal 30D), so units and window "
+            "do not differ. The adjusted/raw ratio is not constant (3y min 1.77x, median 3.58x, max 10.9x; 8.3x on "
+            "2026-11-30), meaning the change-filter is very aggressive and its exact rules are not published in the "
+            "API metadata. Level is unverifiable here; excluded from display."
+        ),
+        "flag": "Adjusted NVT excluded \u2014 see disputed note",
+    },
+    "sopr_usd_lth": {
+        "label": "LTH SOPR",
+        "footnote": "LTH SOPR \u2014 direction only; level not comparable with the all-holder SOPR above.",
+        "finding": (
+            "CoreCharts weights spent outputs into the long-term side with a soft age transition centred on ~155 "
+            "days (not a hard cutoff); daily (1d), no extra smoothing stated. Older coins have wide cost-basis "
+            "gaps, so levels spike (3y max 28.0, 344 of 1095 days above 2) while all-holder SOPR stays ~0.95-1.18."
+        ),
+        "flag": "LTH SOPR \u2014 direction only, not comparable",
+    },
+}
+# Metrics hidden from every rendered view and from the AI export (data stays in data.json).
+HIDDEN_METRICS = ["nvt_ratio_adj"]
+# Metrics removed from the Core Metrics list of the AI export and shown only as a footnote.
+FOOTNOTE_METRICS = ["sopr_usd_lth"]
+
 FRED_SERIES = {
     "DTWEXBGS": "US Dollar Index (Broad)",
     "DGS10": "US 10Y Treasury Yield (%)",

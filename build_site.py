@@ -427,7 +427,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
     function renderMetrics() {
       const el = document.getElementById('tab-metrics');
-      const keys = Object.keys(DATA.series);
+      const keys = Object.keys(DATA.series).filter(k => !(DATA.hidden_metrics || []).includes(k));
       const pills = keys.map(k => {
         const title = (DATA.meta[k] && DATA.meta[k].title) || k;
         const active = selectedMetrics.includes(k) ? 'selected' : '';
@@ -669,6 +669,36 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       plotLine('mac_inf', m.T10YIE || [], '10Y Breakeven Inflation Rate (%, T10YIE)', '#a78bfa');
     }
 
+    function crossSourceMvrv() {
+      const notes = DATA.metric_notes || {};
+      const maxGapMs = (DATA.max_source_age_gap_days || 7) * 86400 * 1000;
+      const candidates = [
+        { name: 'CoreCharts', rows: DATA.series.mvrv_ratio, color: '#f7931a' },
+        { name: 'Coin Metrics', rows: DATA.coinmetrics && DATA.coinmetrics.CapMVRVCur, color: '#4ade80' },
+        { name: 'BGeometrics', rows: DATA.bgeometrics && DATA.bgeometrics.mvrv, color: '#a78bfa' },
+        { name: 'OnChainLab', rows: DATA.onchainlab && DATA.onchainlab.mvrv && DATA.onchainlab.mvrv.series, color: '#22d3ee', noteKey: 'onchainlab_mvrv' }
+      ];
+      const included = [];
+      const omitted = [];
+      const live = candidates.filter(c => {
+        if (c.noteKey && notes[c.noteKey] && notes[c.noteKey].excluded) {
+          omitted.push({ name: c.name, reason: notes[c.noteKey].excluded, known: true });
+          return false;
+        }
+        return c.rows && c.rows.length;
+      });
+      const newest = Math.max(...live.map(c => Date.parse(c.rows[c.rows.length - 1][0])));
+      live.forEach(c => {
+        const last = c.rows[c.rows.length - 1][0];
+        if (newest - Date.parse(last) > maxGapMs) {
+          omitted.push({ name: c.name, reason: `stale \u2014 last ${last}`, known: false });
+        } else {
+          included.push(c);
+        }
+      });
+      return { included, omitted };
+    }
+
     function renderSources() {
       const el = document.getElementById('tab-sources');
       const rows = DATA.status_rows.map(r => `
@@ -704,25 +734,22 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         </div>
       `;
 
-      const sources = {
-        CoreCharts: { rows: DATA.series.mvrv_ratio || [], color: '#f7931a' },
-        OnChainLab: { rows: (DATA.onchainlab && DATA.onchainlab.mvrv && DATA.onchainlab.mvrv.series) || [], color: '#22d3ee' },
-        BGeometrics: { rows: (DATA.bgeometrics && DATA.bgeometrics.mvrv) || [], color: '#a78bfa' },
-        'Coin Metrics': { rows: (DATA.coinmetrics && DATA.coinmetrics.CapMVRVCur) || [], color: '#4ade80' }
-      };
-      const traces = Object.entries(sources)
-        .filter(([, v]) => v.rows && v.rows.length)
-        .map(([name, v]) => {
-          const w = filterWindow(v.rows);
-          return {
-            x: w.map(r => r[0]),
-            y: w.map(r => r[1]),
-            type: 'scatter',
-            mode: 'lines',
-            name,
-            line: { color: v.color, width: 2 }
-          };
-        });
+      const cs = crossSourceMvrv();
+      const traces = cs.included.map(({ name, rows, color }) => {
+        const w = filterWindow(rows);
+        return {
+          x: w.map(r => r[0]),
+          y: w.map(r => r[1]),
+          type: 'scatter',
+          mode: 'lines',
+          name,
+          line: { color, width: 2 }
+        };
+      });
+      if (cs.omitted.length) {
+        const cap = el.querySelector('.caption');
+        cap.textContent += ' Omitted: ' + cs.omitted.map(o => `${o.name} (${o.reason})`).join('; ') + '.';
+      }
       Plotly.newPlot('mvrv_compare', traces, {
         title: { text: 'MVRV cross-source comparison', font: { size: 14, color: '#e8ecf3' } },
         height: 420,
@@ -773,19 +800,29 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       const fees = mp.fees || {};
       const stats = mp.mempool || {};
       const diff = mp.difficulty || {};
-      const lookbackLabel = '1095 days (3 years)';
+      const notes = DATA.metric_notes || {};
+      const hidden = new Set(DATA.hidden_metrics || []);
+      const footnoted = new Set(DATA.footnote_metrics || []);
+      const exportDays = DATA.export_lookback_days;
+      const lookbackLabel = `${exportDays} days`;
       const lines = [
         `# Bitcoin On-Chain Metrics Snapshot`,
+        `## Flags`,
+        ...['onchainlab_mvrv', 'nvt_ratio_adj', 'sopr_usd_lth']
+          .filter(k => notes[k] && notes[k].flag)
+          .map(k => `- ${notes[k].flag}`),
+        ``,
         `- Primary data as of: ${DATA.as_of}`,
         `- Built at: ${DATA.generated_at}`,
-        `- Selected lookback window: ${lookbackLabel}`,
+        `- Export lookback window: ${lookbackLabel}`,
         ``,
         `## Core Metrics (latest, 30d change, and ${lookbackLabel} range)`
       ];
 
       Object.keys(s).forEach(key => {
+        if (hidden.has(key) || footnoted.has(key)) return;
         const rows = s[key] || [];
-        const w = filterWindow(rows, '1095');
+        const w = filterWindow(rows, String(exportDays));
         if (!rows.length) return;
         const [lastDate, lastVal] = rows[rows.length - 1];
         const meta = DATA.meta[key] || {};
@@ -801,6 +838,9 @@ HTML_TEMPLATE = """<!DOCTYPE html>
           rangeStr = ` | ${lookbackLabel} min=${fmt(minV, unit)}, max=${fmt(maxV, unit)}`;
         }
         lines.push(`- ${title} (${key}): ${fmt(lastVal, unit)} (as of ${lastDate}, 30d: ${d30Str}${rangeStr})`);
+      });
+      (DATA.footnote_metrics || []).forEach(k => {
+        if (notes[k] && notes[k].footnote) lines.push(``, `* ${notes[k].footnote}`);
       });
 
       lines.push(``, `## HODL Waves (% of circulating supply)`);
@@ -818,18 +858,12 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       lines.push(`- Difficulty retarget estimate: ${diff.difficultyChange !== undefined ? Number(diff.difficultyChange).toFixed(2) + '%' : '-'}`);
 
       lines.push(``, `## Cross-Source MVRV`);
-      const mvrvChecks = [
-        ['CoreCharts', s.mvrv_ratio],
-        ['Coin Metrics', DATA.coinmetrics && DATA.coinmetrics.CapMVRVCur],
-        ['BGeometrics', DATA.bgeometrics && DATA.bgeometrics.mvrv],
-        ['OnChainLab', DATA.onchainlab && DATA.onchainlab.mvrv && DATA.onchainlab.mvrv.series]
-      ];
-      mvrvChecks.forEach(([name, rows]) => {
-        if (rows && rows.length) {
-          const [d, v] = rows[rows.length - 1];
-          lines.push(`- ${name}: ${fmt(v)} (as of ${d})`);
-        }
+      const cs = crossSourceMvrv();
+      cs.included.forEach(({ name, rows }) => {
+        const [d, v] = rows[rows.length - 1];
+        lines.push(`- ${name}: ${fmt(v)} (as of ${d})`);
       });
+      cs.omitted.filter(o => !o.known).forEach(o => lines.push(`- Omitted ${o.name}: ${o.reason}`));
 
       const ms = DATA.market_structure || {};
       lines.push(``, `## Market Structure (computed from BTC Price)`);
@@ -926,7 +960,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       .then(r => r.json())
       .then(payload => {
         DATA = payload;
-        selectedMetrics = [...DATA.default_metrics];
+        selectedMetrics = DATA.default_metrics.filter(k => !(DATA.hidden_metrics || []).includes(k));
         document.getElementById('subtitle').textContent =
           `Free, keyless sources only · Primary data as of ${DATA.as_of} · Built ${DATA.generated_at}`;
         renderCurrentTab();
@@ -1047,6 +1081,11 @@ def build(out_dir: Path = Path("dist")) -> None:
         "hodl_cohorts": src.HODL_COHORTS,
         "default_metrics": src.DEFAULT_METRICS,
         "cohort_metrics": src.COHORT_METRICS,
+        "metric_notes": src.METRIC_NOTES,
+        "hidden_metrics": src.HIDDEN_METRICS,
+        "footnote_metrics": src.FOOTNOTE_METRICS,
+        "export_lookback_days": src.EXPORT_LOOKBACK_DAYS,
+        "max_source_age_gap_days": src.MAX_SOURCE_AGE_GAP_DAYS,
     }
 
     (out_dir / "data.json").write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
