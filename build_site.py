@@ -293,6 +293,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
           <button class="lookback-btn" data-lookback="1095">3 years</button>
           <button class="lookback-btn" data-lookback="all">All</button>
         </div>
+        <button class="action-btn" id="copyMetricsBtn">Copy metrics for AI</button>
         <button class="action-btn" id="refreshMempoolBtn">Refresh live mempool</button>
       </div>
     </div>
@@ -651,6 +652,97 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       currentLookback = btn.dataset.lookback;
       document.querySelectorAll('.lookback-btn').forEach(b => b.classList.toggle('active', b === btn));
       renderCurrentTab();
+    });
+
+    function buildAiSummary() {
+      const s = DATA.series || {};
+      const mp = DATA.mempool || {};
+      const fees = mp.fees || {};
+      const stats = mp.mempool || {};
+      const diff = mp.difficulty || {};
+      const lookbackLabel = currentLookback === 'all' ? 'All time' : `${currentLookback} days`;
+      const lines = [
+        `# Bitcoin On-Chain Metrics Snapshot`,
+        `- Primary data as of: ${DATA.as_of}`,
+        `- Built at: ${DATA.generated_at}`,
+        `- Selected lookback window: ${lookbackLabel}`,
+        ``,
+        `## Core Metrics (latest, 30d change, and ${lookbackLabel} range)`
+      ];
+
+      Object.keys(s).forEach(key => {
+        const rows = s[key] || [];
+        const w = filterWindow(rows);
+        if (!rows.length) return;
+        const [lastDate, lastVal] = rows[rows.length - 1];
+        const meta = DATA.meta[key] || {};
+        const unit = meta.unit || '';
+        const title = meta.title || key;
+        const d30 = change30d(rows);
+        const d30Str = d30 === null ? 'n/a' : `${d30 >= 0 ? '+' : ''}${d30.toFixed(1)}%`;
+        let rangeStr = '';
+        if (w.length) {
+          const vals = w.map(r => r[1]);
+          const minV = Math.min(...vals);
+          const maxV = Math.max(...vals);
+          rangeStr = ` | ${lookbackLabel} min=${fmt(minV, unit)}, max=${fmt(maxV, unit)}`;
+        }
+        lines.push(`- ${title} (${key}): ${fmt(lastVal, unit)} (as of ${lastDate}, 30d: ${d30Str}${rangeStr})`);
+      });
+
+      lines.push(``, `## HODL Waves (% of circulating supply)`);
+      Object.entries(DATA.hodl_cohorts || {}).forEach(([key, label]) => {
+        const rows = s[key] || [];
+        if (rows.length) {
+          const [d, v] = rows[rows.length - 1];
+          lines.push(`- ${label}: ${(v * 100).toFixed(2)}% (as of ${d})`);
+        }
+      });
+
+      lines.push(``, `## Live Network & Mempool (mempool.space)`);
+      lines.push(`- Recommended fees (sat/vB): fastest=${fees.fastestFee ?? '-'}, 30m=${fees.halfHourFee ?? '-'}, 1h=${fees.hourFee ?? '-'}, economy=${fees.economyFee ?? '-'}, min=${fees.minimumFee ?? '-'}`);
+      lines.push(`- Mempool: count=${stats.count ?? '-'}, vsize=${stats.vsize ?? '-'} vB, total_fee=${stats.total_fee ?? '-'} sats`);
+      lines.push(`- Difficulty retarget estimate: ${diff.difficultyChange !== undefined ? Number(diff.difficultyChange).toFixed(2) + '%' : '-'}`);
+
+      lines.push(``, `## Cross-Source MVRV`);
+      const mvrvChecks = [
+        ['CoreCharts', s.mvrv_ratio],
+        ['Coin Metrics', DATA.coinmetrics && DATA.coinmetrics.CapMVRVCur],
+        ['BGeometrics', DATA.bgeometrics && DATA.bgeometrics.mvrv],
+        ['OnChainLab', DATA.onchainlab && DATA.onchainlab.mvrv && DATA.onchainlab.mvrv.series]
+      ];
+      mvrvChecks.forEach(([name, rows]) => {
+        if (rows && rows.length) {
+          const [d, v] = rows[rows.length - 1];
+          lines.push(`- ${name}: ${fmt(v)} (as of ${d})`);
+        }
+      });
+
+      return lines.join('\\n');
+    }
+
+    document.getElementById('copyMetricsBtn').addEventListener('click', async () => {
+      if (!DATA) return;
+      const btn = document.getElementById('copyMetricsBtn');
+      const text = buildAiSummary();
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+        }
+        btn.textContent = 'Copied!';
+        setTimeout(() => { btn.textContent = 'Copy metrics for AI'; }, 2000);
+      } catch (err) {
+        alert('Failed to copy metrics: ' + err.message);
+      }
     });
 
     document.getElementById('refreshMempoolBtn').addEventListener('click', async () => {
