@@ -1,0 +1,783 @@
+from __future__ import annotations
+
+import datetime as dt
+import json
+from pathlib import Path
+from typing import Any
+
+import sources as src
+
+ALL_KEYS = list(
+    dict.fromkeys(
+        src.DEFAULT_METRICS
+        + src.COHORT_METRICS
+        + list(src.HODL_COHORTS)
+        + ["fee_sum_blocks_usd", "mvrv_lth_ratio_soft", "sopr_usd_lth", "active_addresses"]
+    )
+)
+
+HTML_TEMPLATE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BTC On-Chain Dashboard</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+  <style>
+    :root {
+      --bg: #0a0e1a;
+      --surface: #0e1117;
+      --card: #111827;
+      --card-2: #1a1d2e;
+      --border: #1e2642;
+      --text: #e8ecf3;
+      --muted: #7a86a8;
+      --accent: #f7931a;
+      --blue: #2563eb;
+      --green: #4ade80;
+      --red: #f87171;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      line-height: 1.5;
+    }
+    .container {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 24px 24px 48px;
+    }
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+    .header h1 {
+      margin: 0;
+      font-size: 1.9rem;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+    }
+    .subtitle {
+      color: var(--muted);
+      font-size: 0.9rem;
+      margin-top: 4px;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+    .lookback-group {
+      display: inline-flex;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 3px;
+      gap: 3px;
+    }
+    .lookback-btn {
+      background: transparent;
+      color: var(--muted);
+      border: none;
+      border-radius: 8px;
+      padding: 7px 12px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .lookback-btn.active {
+      background: var(--blue);
+      color: #fff;
+    }
+    .action-btn {
+      background: linear-gradient(135deg, #1e3a5f 0%, #2563eb 100%);
+      color: #fff;
+      border: none;
+      border-radius: 10px;
+      padding: 9px 14px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .action-btn:disabled { opacity: 0.6; cursor: wait; }
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 22px;
+      padding-bottom: 8px;
+    }
+    .tab-btn {
+      background: transparent;
+      color: var(--muted);
+      border: 1px solid transparent;
+      border-radius: 10px;
+      padding: 8px 14px;
+      font-size: 0.9rem;
+      font-weight: 600;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .tab-btn:hover { color: var(--text); background: rgba(255,255,255,0.03); }
+    .tab-btn.active {
+      color: #fff;
+      background: var(--card-2);
+      border-color: var(--border);
+    }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .kpi-grid-4 {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+    @media (max-width: 1100px) {
+      .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .kpi-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 640px) {
+      .kpi-grid, .kpi-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    .kpi-card {
+      background: linear-gradient(135deg, var(--card) 0%, var(--card-2) 100%);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.4), inset 0 1px 0 rgba(255,255,255,0.05);
+    }
+    .kpi-label {
+      color: var(--muted);
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      font-weight: 600;
+    }
+    .kpi-value {
+      font-size: 1.5rem;
+      font-weight: 800;
+      margin-top: 6px;
+    }
+    .kpi-delta {
+      font-size: 0.8rem;
+      font-weight: 600;
+      margin-top: 4px;
+    }
+    .kpi-delta.pos { color: var(--green); }
+    .kpi-delta.neg { color: var(--red); }
+    .kpi-delta.neutral { color: var(--muted); }
+    .chart-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+    @media (max-width: 900px) {
+      .chart-grid { grid-template-columns: 1fr; }
+    }
+    .chart-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 12px;
+      min-height: 320px;
+    }
+    .chart-card.tall { min-height: 460px; }
+    .table-wrap {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow-x: auto;
+      margin-top: 16px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.88rem;
+    }
+    th, td {
+      padding: 11px 14px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+    }
+    th {
+      color: var(--muted);
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+    tr:last-child td { border-bottom: none; }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 700;
+    }
+    .badge-OK { background: rgba(74,222,128,0.15); color: var(--green); }
+    .badge-PARTIAL { background: rgba(251,191,36,0.15); color: #fbbf24; }
+    .badge-ERROR { background: rgba(248,113,113,0.15); color: var(--red); }
+    .badge-DISABLED, .badge-NOT { background: rgba(122,134,168,0.15); color: var(--muted); }
+    .metric-picker {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 18px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+    }
+    .metric-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 5px 11px;
+      font-size: 0.8rem;
+      cursor: pointer;
+      user-select: none;
+    }
+    .metric-pill.selected {
+      border-color: var(--accent);
+      background: rgba(247, 147, 26, 0.12);
+      color: #fff;
+    }
+    .caption {
+      color: var(--muted);
+      font-size: 0.82rem;
+      margin-top: 10px;
+    }
+    .sources-links {
+      margin-top: 18px;
+      padding: 16px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+    }
+    .sources-links a { color: #60a5fa; text-decoration: none; }
+    .sources-links a:hover { text-decoration: underline; }
+    .sources-links ul { margin: 8px 0 0; padding-left: 20px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div>
+        <h1>&#8383; Bitcoin On-Chain Dashboard</h1>
+        <div class="subtitle" id="subtitle">Loading dataset...</div>
+      </div>
+      <div class="controls">
+        <div class="lookback-group" id="lookbackGroup">
+          <button class="lookback-btn" data-lookback="90">90 days</button>
+          <button class="lookback-btn active" data-lookback="365">1 year</button>
+          <button class="lookback-btn" data-lookback="1095">3 years</button>
+          <button class="lookback-btn" data-lookback="all">All</button>
+        </div>
+        <button class="action-btn" id="refreshMempoolBtn">Refresh live mempool</button>
+      </div>
+    </div>
+
+    <div class="tabs" id="tabBar">
+      <button class="tab-btn active" data-tab="overview">Overview</button>
+      <button class="tab-btn" data-tab="metrics">Metrics</button>
+      <button class="tab-btn" data-tab="hodl">HODL Waves</button>
+      <button class="tab-btn" data-tab="supply">Supply &amp; Cohorts</button>
+      <button class="tab-btn" data-tab="network">Network &amp; Fees</button>
+      <button class="tab-btn" data-tab="sources">Sources</button>
+    </div>
+
+    <section class="tab-panel active" id="tab-overview"></section>
+    <section class="tab-panel" id="tab-metrics"></section>
+    <section class="tab-panel" id="tab-hodl"></section>
+    <section class="tab-panel" id="tab-supply"></section>
+    <section class="tab-panel" id="tab-network"></section>
+    <section class="tab-panel" id="tab-sources"></section>
+  </div>
+
+  <script>
+    let DATA = null;
+    let currentLookback = '365';
+    let currentTab = 'overview';
+    let selectedMetrics = [];
+
+    const HODL_COLORS = [
+      "#f7931a", "#ff9f43", "#ffb86b", "#f6c177", "#e2c792", "#c9d1a8",
+      "#8fc7a0", "#5fb3a1", "#3f9cae", "#4a7fb8", "#6c63b5", "#9b59b6"
+    ];
+
+    function fmt(value, unit = '') {
+      if (value === null || value === undefined || Number.isNaN(value)) return '-';
+      const mag = Math.abs(value);
+      if (unit === 'USD') {
+        if (mag >= 1e12) return `$${(value / 1e12).toFixed(2)}T`;
+        if (mag >= 1e9) return `$${(value / 1e9).toFixed(2)}B`;
+        if (mag >= 1e6) return `$${(value / 1e6).toFixed(2)}M`;
+        return `$${value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      }
+      if (mag >= 1e9) return `${(value / 1e9).toFixed(2)}B`;
+      if (mag >= 1e6) return `${(value / 1e6).toFixed(2)}M`;
+      if (mag >= 1e3) return `${(value / 1e3).toFixed(1)}K`;
+      if (mag >= 100) return value.toLocaleString('en-US', { maximumFractionDigits: 1 });
+      return Number(value.toPrecision(4)).toString();
+    }
+
+    function filterWindow(series) {
+      if (!series || !series.length || currentLookback === 'all') return series || [];
+      const days = Number(currentLookback);
+      const cutoff = new Date(Date.now() - days * 86400 * 1000).toISOString().slice(0, 10);
+      return series.filter(([d]) => d >= cutoff);
+    }
+
+    function change30d(series) {
+      if (!series || series.length < 31) return null;
+      const prev = series[series.length - 31][1];
+      if (!prev) return null;
+      return ((series[series.length - 1][1] - prev) / Math.abs(prev)) * 100;
+    }
+
+    function kpiCard(label, series, unit = '') {
+      const pt = series && series.length ? series[series.length - 1] : null;
+      const delta = change30d(series);
+      const deltaClass = delta === null ? 'neutral' : (delta >= 0 ? 'pos' : 'neg');
+      const deltaText = delta === null ? (pt ? `As of ${pt[0]}` : 'No data') : `${delta >= 0 ? '+' : ''}${delta.toFixed(1)}% 30d`;
+      return `
+        <div class="kpi-card" title="${pt ? 'As of ' + pt[0] : 'No data'}">
+          <div class="kpi-label">${label}</div>
+          <div class="kpi-value">${pt ? fmt(pt[1], unit) : 'UNAVAILABLE'}</div>
+          <div class="kpi-delta ${deltaClass}">${deltaText}</div>
+        </div>
+      `;
+    }
+
+    function plotLine(elId, series, title, color = '#f7931a', height = 300) {
+      const rows = filterWindow(series);
+      Plotly.newPlot(elId, [{
+        x: rows.map(r => r[0]),
+        y: rows.map(r => r[1]),
+        type: 'scatter',
+        mode: 'lines',
+        line: { color, width: 2 },
+        name: title,
+        hovertemplate: '%{x}<br>%{y:.4g}<extra></extra>'
+      }], {
+        title: { text: title, font: { size: 14, color: '#e8ecf3' } },
+        height,
+        paper_bgcolor: '#0e1117',
+        plot_bgcolor: '#0e1117',
+        font: { color: '#e8ecf3', family: 'Inter, sans-serif' },
+        margin: { l: 50, r: 20, t: 45, b: 30 },
+        hovermode: 'x unified',
+        showlegend: false,
+        xaxis: { gridcolor: '#1e2642', zeroline: false },
+        yaxis: { gridcolor: '#1e2642', zeroline: false, tickformat: '.4g' }
+      }, { responsive: true, displayModeBar: false });
+    }
+
+    function renderOverview() {
+      const el = document.getElementById('tab-overview');
+      const s = DATA.series;
+      el.innerHTML = `
+        <div class="kpi-grid">
+          ${kpiCard('BTC price', s.btc_price_usd, 'USD')}
+          ${kpiCard('MVRV', s.mvrv_ratio)}
+          ${kpiCard('SOPR', s.sopr_usd_all)}
+          ${kpiCard('NVT', s.nvt_ratio)}
+          ${kpiCard('Realized price', s.realized_price_usd, 'USD')}
+          ${kpiCard('Active addresses', s.active_addresses_tx)}
+        </div>
+        <div class="chart-grid">
+          <div class="chart-card" id="ov_mvrv"></div>
+          <div class="chart-card" id="ov_nvt"></div>
+          <div class="chart-card" id="ov_sopr"></div>
+          <div class="chart-card" id="ov_price"></div>
+        </div>
+      `;
+      plotLine('ov_mvrv', s.mvrv_ratio, 'MVRV Ratio', '#f7931a');
+      plotLine('ov_nvt', s.nvt_ratio, 'NVT Ratio', '#a78bfa');
+      plotLine('ov_sopr', s.sopr_usd_all, 'SOPR', '#22d3ee');
+      plotLine('ov_price', s.btc_price_usd, 'BTC Price (USD)', '#4ade80');
+    }
+
+    function renderMetrics() {
+      const el = document.getElementById('tab-metrics');
+      const keys = Object.keys(DATA.series);
+      const pills = keys.map(k => {
+        const title = (DATA.meta[k] && DATA.meta[k].title) || k;
+        const active = selectedMetrics.includes(k) ? 'selected' : '';
+        return `<span class="metric-pill ${active}" data-key="${k}">${title}</span>`;
+      }).join('');
+      const charts = selectedMetrics.map(k => `<div class="chart-card" id="m_${k}"></div>`).join('');
+      el.innerHTML = `
+        <div class="metric-picker" id="metricPicker">${pills}</div>
+        <div class="chart-grid">${charts || '<p class="caption">Select one or more metrics above.</p>'}</div>
+      `;
+      el.querySelectorAll('.metric-pill').forEach(p => {
+        p.addEventListener('click', () => {
+          const k = p.dataset.key;
+          if (selectedMetrics.includes(k)) {
+            selectedMetrics = selectedMetrics.filter(x => x !== k);
+          } else {
+            selectedMetrics.push(k);
+          }
+          renderMetrics();
+        });
+      });
+      selectedMetrics.forEach(k => {
+        const title = (DATA.meta[k] && DATA.meta[k].title) || k;
+        plotLine(`m_${k}`, DATA.series[k], title, '#f7931a');
+      });
+    }
+
+    function renderHodl() {
+      const el = document.getElementById('tab-hodl');
+      const cohorts = Object.entries(DATA.hodl_cohorts);
+      const tableRows = cohorts.map(([key, label]) => {
+        const s = DATA.series[key] || [];
+        const pt = s.length ? s[s.length - 1] : null;
+        return { label, share: pt ? pt[1] * 100 : null, asOf: pt ? pt[0] : '-' };
+      }).filter(r => r.share !== null).sort((a, b) => b.share - a.share);
+
+      el.innerHTML = `
+        <div class="chart-card tall" id="hodl_chart"></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Cohort</th><th>Share</th><th>As of</th></tr></thead>
+            <tbody>
+              ${tableRows.map(r => `<tr><td>${r.label}</td><td>${r.share.toFixed(2)}%</td><td>${r.asOf}</td></tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
+        <div class="caption">Cohort shares are fractions from CoreCharts, converted to percent.</div>
+      `;
+
+      const traces = cohorts.map(([key, label], idx) => {
+        const rows = filterWindow(DATA.series[key] || []);
+        return {
+          x: rows.map(r => r[0]),
+          y: rows.map(r => r[1] * 100),
+          type: 'scatter',
+          mode: 'lines',
+          stackgroup: 'one',
+          name: label,
+          line: { color: HODL_COLORS[idx % HODL_COLORS.length], width: 0.6 },
+          hovertemplate: `%{x}<br>%{y:.2f}%<extra>${label}</extra>`
+        };
+      });
+      Plotly.newPlot('hodl_chart', traces, {
+        title: { text: 'HODL Waves - share of circulating supply by last-on-chain age', font: { size: 14, color: '#e8ecf3' } },
+        height: 480,
+        paper_bgcolor: '#0e1117',
+        plot_bgcolor: '#0e1117',
+        font: { color: '#e8ecf3', family: 'Inter, sans-serif' },
+        margin: { l: 50, r: 20, t: 60, b: 30 },
+        hovermode: 'x unified',
+        legend: { orientation: 'h', yanchor: 'bottom', y: 1.02 },
+        xaxis: { gridcolor: '#1e2642', zeroline: false },
+        yaxis: { gridcolor: '#1e2642', zeroline: false, title: '% of supply', range: [0, 100] }
+      }, { responsive: true, displayModeBar: false });
+    }
+
+    function renderSupply() {
+      const el = document.getElementById('tab-supply');
+      const keys = DATA.cohort_metrics;
+      el.innerHTML = `<div class="chart-grid">${keys.map(k => `<div class="chart-card" id="sup_${k}"></div>`).join('')}</div>`;
+      keys.forEach(k => {
+        const title = (DATA.meta[k] && DATA.meta[k].title) || k;
+        plotLine(`sup_${k}`, DATA.series[k], title, '#f7931a');
+      });
+    }
+
+    function renderNetwork() {
+      const el = document.getElementById('tab-network');
+      const mp = DATA.mempool || {};
+      const fees = mp.fees || {};
+      const stats = mp.mempool || {};
+      const diff = mp.difficulty || {};
+      const hrRows = ((mp.hashrate && mp.hashrate.hashrates) || []).map(r => [
+        new Date(r.timestamp * 1000).toISOString().slice(0, 10),
+        r.avgHashrate / 1e18
+      ]);
+      const cm = DATA.coinmetrics || {};
+      const bg = DATA.bgeometrics || {};
+
+      el.innerHTML = `
+        <div class="kpi-grid kpi-grid-4">
+          <div class="kpi-card"><div class="kpi-label">Fastest fee</div><div class="kpi-value">${fees.fastestFee ?? '-'} sat/vB</div></div>
+          <div class="kpi-card"><div class="kpi-label">30 min fee</div><div class="kpi-value">${fees.halfHourFee ?? '-'} sat/vB</div></div>
+          <div class="kpi-card"><div class="kpi-label">Mempool count</div><div class="kpi-value">${fmt(Number(stats.count || 0))}</div></div>
+          <div class="kpi-card"><div class="kpi-label">Retarget</div><div class="kpi-value">${diff.difficultyChange !== undefined ? Number(diff.difficultyChange).toFixed(2) + '%' : '-'}</div></div>
+        </div>
+        <div class="chart-grid">
+          <div class="chart-card" id="net_fees"></div>
+          <div class="chart-card" id="net_mp_hr"></div>
+          <div class="chart-card" id="net_cc_hr"></div>
+          <div class="chart-card" id="net_med_fee"></div>
+          ${cm.AdrActCnt && cm.AdrActCnt.length ? '<div class="chart-card" id="net_cm_adr"></div>' : ''}
+          ${bg['fee-market'] && bg['fee-market'].length ? '<div class="chart-card" id="net_bg_fee"></div>' : ''}
+        </div>
+        <div class="caption">Mempool size: ${fmt(Number(stats.vsize || 0))} vB | total fees: ${fmt(Number(stats.total_fee || 0))} sats</div>
+      `;
+
+      Plotly.newPlot('net_fees', [{
+        x: ['Fastest', '30 min', '1 hour', 'Economy', 'Minimum'],
+        y: ['fastestFee', 'halfHourFee', 'hourFee', 'economyFee', 'minimumFee'].map(k => fees[k] || 0),
+        type: 'bar',
+        marker: { color: '#f7931a' }
+      }], {
+        title: { text: 'Recommended fee rates (sat/vB)', font: { size: 14, color: '#e8ecf3' } },
+        height: 300,
+        paper_bgcolor: '#0e1117',
+        plot_bgcolor: '#0e1117',
+        font: { color: '#e8ecf3', family: 'Inter, sans-serif' },
+        margin: { l: 40, r: 20, t: 45, b: 30 },
+        yaxis: { gridcolor: '#1e2642' }
+      }, { responsive: true, displayModeBar: false });
+
+      plotLine('net_mp_hr', hrRows, 'Hash rate (EH/s, mempool.space)', '#60a5fa');
+      plotLine('net_cc_hr', DATA.series.hashrate_ehs, 'Hash rate (EH/s, CoreCharts)', '#60a5fa');
+      plotLine('net_med_fee', DATA.series.feerate_p50_svb, 'Median fee rate (sat/vB)', '#fbbf24');
+      if (cm.AdrActCnt && cm.AdrActCnt.length) plotLine('net_cm_adr', cm.AdrActCnt, 'Active addresses (Coin Metrics)', '#34d399');
+      if (bg['fee-market'] && bg['fee-market'].length) plotLine('net_bg_fee', bg['fee-market'], 'Fee market (BGeometrics)', '#fbbf24');
+    }
+
+    function renderSources() {
+      const el = document.getElementById('tab-sources');
+      const rows = DATA.status_rows.map(r => `
+        <tr>
+          <td><strong>${r.Source}</strong></td>
+          <td>${r['Used for']}</td>
+          <td><span class="badge badge-${r.Status.split(' ')[0]}">${r.Status}</span></td>
+          <td>${r['Latest data']}</td>
+          <td>${r.Notes}</td>
+        </tr>
+      `).join('');
+
+      el.innerHTML = `
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Source</th><th>Used for</th><th>Status</th><th>Latest data</th><th>Notes</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+        <div class="chart-card tall" id="mvrv_compare" style="margin-top: 16px;"></div>
+        <div class="caption">Values differ because each provider uses its own heuristics. Compare shape and direction, not exact levels.</div>
+        <div class="sources-links">
+          <strong>Sources</strong>
+          <ul>
+            <li><a href="https://corecharts.com/" target="_blank">CoreCharts</a> - primary keyless JSON API</li>
+            <li><a href="https://onchainlab.net/" target="_blank">OnChainLab</a> - free JSON/CSV downloads</li>
+            <li><a href="https://bgeometrics.com/api" target="_blank">BGeometrics</a> - keyless daily API, 7-day delay on market metrics</li>
+            <li><a href="https://docs.coinmetrics.io/api-reference" target="_blank">Coin Metrics Community API</a> - keyless v4 timeseries</li>
+            <li><a href="https://mempool.space/docs/api/rest" target="_blank">mempool.space API</a> - real-time fees and mining</li>
+          </ul>
+        </div>
+      `;
+
+      const sources = {
+        CoreCharts: { rows: DATA.series.mvrv_ratio || [], color: '#f7931a' },
+        OnChainLab: { rows: (DATA.onchainlab && DATA.onchainlab.mvrv && DATA.onchainlab.mvrv.series) || [], color: '#22d3ee' },
+        BGeometrics: { rows: (DATA.bgeometrics && DATA.bgeometrics.mvrv) || [], color: '#a78bfa' },
+        'Coin Metrics': { rows: (DATA.coinmetrics && DATA.coinmetrics.CapMVRVCur) || [], color: '#4ade80' }
+      };
+      const traces = Object.entries(sources)
+        .filter(([, v]) => v.rows && v.rows.length)
+        .map(([name, v]) => {
+          const w = filterWindow(v.rows);
+          return {
+            x: w.map(r => r[0]),
+            y: w.map(r => r[1]),
+            type: 'scatter',
+            mode: 'lines',
+            name,
+            line: { color: v.color, width: 2 }
+          };
+        });
+      Plotly.newPlot('mvrv_compare', traces, {
+        title: { text: 'MVRV cross-source comparison', font: { size: 14, color: '#e8ecf3' } },
+        height: 420,
+        paper_bgcolor: '#0e1117',
+        plot_bgcolor: '#0e1117',
+        font: { color: '#e8ecf3', family: 'Inter, sans-serif' },
+        margin: { l: 50, r: 20, t: 60, b: 30 },
+        hovermode: 'x unified',
+        legend: { orientation: 'h', yanchor: 'bottom', y: 1.02 },
+        xaxis: { gridcolor: '#1e2642', zeroline: false },
+        yaxis: { gridcolor: '#1e2642', zeroline: false, title: 'MVRV' }
+      }, { responsive: true, displayModeBar: false });
+    }
+
+    function renderCurrentTab() {
+      if (!DATA) return;
+      if (currentTab === 'overview') renderOverview();
+      else if (currentTab === 'metrics') renderMetrics();
+      else if (currentTab === 'hodl') renderHodl();
+      else if (currentTab === 'supply') renderSupply();
+      else if (currentTab === 'network') renderNetwork();
+      else if (currentTab === 'sources') renderSources();
+    }
+
+    document.getElementById('tabBar').addEventListener('click', (e) => {
+      const btn = e.target.closest('.tab-btn');
+      if (!btn) return;
+      currentTab = btn.dataset.tab;
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b === btn));
+      document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.id === `tab-${currentTab}`));
+      renderCurrentTab();
+    });
+
+    document.getElementById('lookbackGroup').addEventListener('click', (e) => {
+      const btn = e.target.closest('.lookback-btn');
+      if (!btn) return;
+      currentLookback = btn.dataset.lookback;
+      document.querySelectorAll('.lookback-btn').forEach(b => b.classList.toggle('active', b === btn));
+      renderCurrentTab();
+    });
+
+    document.getElementById('refreshMempoolBtn').addEventListener('click', async () => {
+      const btn = document.getElementById('refreshMempoolBtn');
+      btn.disabled = true;
+      btn.textContent = 'Refreshing...';
+      try {
+        const [fees, mempool, difficulty, hashrate] = await Promise.all([
+          fetch('https://mempool.space/api/v1/fees/recommended').then(r => r.json()),
+          fetch('https://mempool.space/api/mempool').then(r => r.json()),
+          fetch('https://mempool.space/api/v1/difficulty-adjustment').then(r => r.json()),
+          fetch('https://mempool.space/api/v1/mining/hashrate/1m').then(r => r.json()),
+        ]);
+        DATA.mempool = { fees, mempool, difficulty, hashrate };
+        if (currentTab === 'network') renderNetwork();
+      } catch (err) {
+        alert('Failed to refresh mempool.space: ' + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Refresh live mempool';
+      }
+    });
+
+    fetch('data.json')
+      .then(r => r.json())
+      .then(payload => {
+        DATA = payload;
+        selectedMetrics = [...DATA.default_metrics];
+        document.getElementById('subtitle').textContent =
+          `Free, keyless sources only · Primary data as of ${DATA.as_of} · Built ${DATA.generated_at}`;
+        renderCurrentTab();
+      })
+      .catch(err => {
+        document.getElementById('subtitle').textContent = 'Failed to load data.json: ' + err.message;
+      });
+  </script>
+</body>
+</html>
+"""
+
+
+def build(out_dir: Path = Path("dist")) -> None:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    status_rows: list[dict[str, str]] = []
+
+    def add_status(name: str, purpose: str, state: str, as_of: str, note: str) -> None:
+        status_rows.append(
+            {"Source": name, "Used for": purpose, "Status": state, "Latest data": as_of, "Notes": note}
+        )
+
+    meta = src.corecharts_meta()
+    series, cc_errors = src.corecharts_series(ALL_KEYS)
+    overview = src.corecharts_overview()
+    latest_dates = [rows[-1][0] for rows in series.values() if rows]
+    as_of = max(latest_dates) if latest_dates else "unknown"
+    add_status(
+        "CoreCharts",
+        "MVRV, SOPR, NVT, HODL waves, cohorts, network",
+        "OK" if not cc_errors else "PARTIAL",
+        as_of,
+        f"Primary keyless API; {len(series)} series" + (f"; {len(cc_errors)} metric errors" if cc_errors else ""),
+    )
+
+    onchainlab: dict[str, dict[str, Any]] = {}
+    try:
+        for slug in ("mvrv",):
+            s, ocl_date = src.onchainlab_series(slug)
+            onchainlab[slug] = {"series": s, "as_of": ocl_date}
+        add_status("OnChainLab", "MVRV cross-check", "OK", onchainlab["mvrv"]["as_of"] or "-", "Free keyless JSON series")
+    except Exception as exc:
+        add_status("OnChainLab", "MVRV cross-check", "ERROR", "-", str(exc)[:140])
+
+    coinmetrics: dict[str, src.Series] = {}
+    try:
+        for metric in ("CapMVRVCur", "AdrActCnt"):
+            coinmetrics[metric] = src.coinmetrics_series(metric)
+        cm_as_of = max((rows[-1][0] for rows in coinmetrics.values() if rows), default="-")
+        add_status("Coin Metrics Community", "MVRV, active addresses", "OK", cm_as_of, "Keyless v4; SOPR/NVT/age bands are paid-only")
+    except Exception as exc:
+        add_status("Coin Metrics Community", "MVRV, active addresses", "ERROR", "-", str(exc)[:140])
+
+    mempool: dict[str, Any] = {}
+    try:
+        mempool = src.mempool_snapshot()
+        add_status(
+            "mempool.space",
+            "Live fees, mempool, difficulty, hashrate",
+            "OK",
+            dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+            "Real-time REST (also refreshable live in browser)",
+        )
+    except Exception as exc:
+        add_status("mempool.space", "Live fees, mempool, difficulty, hashrate", "ERROR", "-", str(exc)[:140])
+
+    bgeometrics: dict[str, src.Series] = {}
+    try:
+        for metric in ("fee-market", "mvrv"):
+            bgeometrics[metric] = src.bgeometrics_series(metric)
+        bg_as_of = max((rows[-1][0] for rows in bgeometrics.values() if rows), default="-")
+        add_status("BGeometrics", "Fee market / MVRV cross-check", "OK", bg_as_of, "Free: last 4 years, 15 calls/day limit")
+    except Exception as exc:
+        add_status("BGeometrics", "Fee market / MVRV cross-check", "ERROR", "-", str(exc)[:140])
+
+    add_status("Glassnode", "MVRV, SOPR, NVT", "NOT USED", "-", "API key required; Light tier is 14 days / 50 calls per day")
+    add_status("Checkonchain", "MVRV, SOPR, NVT, HODL charts", "NOT USED", "-", "UI-only; no official CSV/JSON download")
+    add_status("Bitcoin Magazine Pro", "HODL waves, cohorts", "NOT USED", "-", "API and CSV require paid Pro plan")
+
+    payload = {
+        "generated_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+        "as_of": as_of,
+        "meta": meta,
+        "series": series,
+        "overview": overview,
+        "onchainlab": onchainlab,
+        "coinmetrics": coinmetrics,
+        "mempool": mempool,
+        "bgeometrics": bgeometrics,
+        "status_rows": status_rows,
+        "hodl_cohorts": src.HODL_COHORTS,
+        "default_metrics": src.DEFAULT_METRICS,
+        "cohort_metrics": src.COHORT_METRICS,
+    }
+
+    (out_dir / "data.json").write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+    (out_dir / "index.html").write_text(HTML_TEMPLATE, encoding="utf-8")
+    print(f"Built {out_dir / 'index.html'} and {out_dir / 'data.json'} (as_of={as_of})")
+
+
+if __name__ == "__main__":
+    build()
