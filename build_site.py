@@ -287,12 +287,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         <div class="subtitle" id="subtitle">Loading dataset...</div>
       </div>
       <div class="controls">
-        <div class="lookback-group" id="lookbackGroup">
-          <button class="lookback-btn" data-lookback="90">90 days</button>
-          <button class="lookback-btn" data-lookback="365">1 year</button>
-          <button class="lookback-btn active" data-lookback="1095">3 years</button>
-          <button class="lookback-btn" data-lookback="all">All</button>
-        </div>
+        <span style="color: var(--muted); font-size: 0.85rem; font-weight: 600; padding: 7px 12px; background: var(--card); border: 1px solid var(--border); border-radius: 10px;">3-year window (1095 days)</span>
         <button class="action-btn" id="copyMetricsBtn">Copy metrics for AI</button>
         <button class="action-btn" id="refreshMempoolBtn">Refresh live mempool</button>
       </div>
@@ -323,7 +318,6 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
   <script>
     let DATA = null;
-    let currentLookback = '1095';
     let currentTab = 'overview';
     let selectedMetrics = [];
 
@@ -348,9 +342,9 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       return Number(value.toPrecision(4)).toString();
     }
 
-    function filterWindow(series, lookback = currentLookback) {
-      if (!series || !series.length || lookback === 'all') return series || [];
-      const days = Number(lookback);
+    function filterWindow(series) {
+      if (!series || !series.length) return [];
+      const days = (DATA && DATA.export_lookback_days) || 1095;
       const cutoff = new Date(Date.now() - days * 86400 * 1000).toISOString().slice(0, 10);
       return series.filter(([d]) => d >= cutoff);
     }
@@ -790,14 +784,6 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       renderCurrentTab();
     });
 
-    document.getElementById('lookbackGroup').addEventListener('click', (e) => {
-      const btn = e.target.closest('.lookback-btn');
-      if (!btn) return;
-      currentLookback = btn.dataset.lookback;
-      document.querySelectorAll('.lookback-btn').forEach(b => b.classList.toggle('active', b === btn));
-      renderCurrentTab();
-    });
-
     function buildAiSummary() {
       const s = DATA.series || {};
       const mp = DATA.mempool || {};
@@ -807,14 +793,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       const notes = DATA.metric_notes || {};
       const hidden = new Set(DATA.hidden_metrics || []);
       const footnoted = new Set(DATA.footnote_metrics || []);
-      const activeLookback = currentLookback || String(DATA.export_lookback_days || 1095);
-      const lookbackLabels = {
-        '90': '90 days',
-        '365': '365 days',
-        '1095': '1095 days (3 years)',
-        'all': 'all time'
-      };
-      const lookbackLabel = lookbackLabels[activeLookback] || `${activeLookback} days`;
+      const exportDays = DATA.export_lookback_days || 1095;
+      const lookbackLabel = `${exportDays} days (3 years)`;
       const lines = [
         `# Bitcoin On-Chain Metrics Snapshot`,
         `## Flags`,
@@ -833,7 +813,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       Object.keys(s).forEach(key => {
         if (hidden.has(key) || footnoted.has(key)) return;
         const rows = s[key] || [];
-        const w = filterWindow(rows, activeLookback);
+        const w = filterWindow(rows);
         if (!rows.length) return;
         const [lastDate, lastVal] = rows[rows.length - 1];
         const meta = DATA.meta[key] || {};
