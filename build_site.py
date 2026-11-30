@@ -348,9 +348,9 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       return Number(value.toPrecision(4)).toString();
     }
 
-    function filterWindow(series) {
-      if (!series || !series.length || currentLookback === 'all') return series || [];
-      const days = Number(currentLookback);
+    function filterWindow(series, lookback = currentLookback) {
+      if (!series || !series.length || lookback === 'all') return series || [];
+      const days = Number(lookback);
       const cutoff = new Date(Date.now() - days * 86400 * 1000).toISOString().slice(0, 10);
       return series.filter(([d]) => d >= cutoff);
     }
@@ -773,7 +773,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       const fees = mp.fees || {};
       const stats = mp.mempool || {};
       const diff = mp.difficulty || {};
-      const lookbackLabel = currentLookback === 'all' ? 'All time' : `${currentLookback} days`;
+      const lookbackLabel = '1095 days (3 years)';
       const lines = [
         `# Bitcoin On-Chain Metrics Snapshot`,
         `- Primary data as of: ${DATA.as_of}`,
@@ -785,7 +785,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
       Object.keys(s).forEach(key => {
         const rows = s[key] || [];
-        const w = filterWindow(rows);
+        const w = filterWindow(rows, '1095');
         if (!rows.length) return;
         const [lastDate, lastVal] = rows[rows.length - 1];
         const meta = DATA.meta[key] || {};
