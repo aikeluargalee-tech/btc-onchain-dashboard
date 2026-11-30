@@ -304,6 +304,9 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       <button class="tab-btn" data-tab="hodl">HODL Waves</button>
       <button class="tab-btn" data-tab="supply">Supply &amp; Cohorts</button>
       <button class="tab-btn" data-tab="network">Network &amp; Fees</button>
+      <button class="tab-btn" data-tab="structure">Market Structure</button>
+      <button class="tab-btn" data-tab="derivatives">Derivatives</button>
+      <button class="tab-btn" data-tab="macro">Macro</button>
       <button class="tab-btn" data-tab="sources">Sources</button>
     </div>
 
@@ -312,6 +315,9 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     <section class="tab-panel" id="tab-hodl"></section>
     <section class="tab-panel" id="tab-supply"></section>
     <section class="tab-panel" id="tab-network"></section>
+    <section class="tab-panel" id="tab-structure"></section>
+    <section class="tab-panel" id="tab-derivatives"></section>
+    <section class="tab-panel" id="tab-macro"></section>
     <section class="tab-panel" id="tab-sources"></section>
   </div>
 
@@ -561,6 +567,108 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       if (bg['fee-market'] && bg['fee-market'].length) plotLine('net_bg_fee', bg['fee-market'], 'Fee market (BGeometrics)', '#fbbf24');
     }
 
+    function renderStructure() {
+      const el = document.getElementById('tab-structure');
+      const ms = DATA.market_structure || {};
+      const price = DATA.series.btc_price_usd || [];
+      el.innerHTML = `
+        <div class="kpi-grid kpi-grid-4">
+          ${kpiCard('Mayer Multiple', ms.mayer_multiple)}
+          ${kpiCard('14D RSI', ms.rsi_14)}
+          ${kpiCard('30D Realized Vol (%)', ms.realized_vol_30d)}
+          ${kpiCard('Drawdown from ATH (%)', ms.drawdown_ath_pct)}
+        </div>
+        <div class="chart-grid">
+          <div class="chart-card" id="ms_sma"></div>
+          <div class="chart-card" id="ms_mayer"></div>
+          <div class="chart-card" id="ms_rsi"></div>
+          <div class="chart-card" id="ms_vol"></div>
+          <div class="chart-card" id="ms_dd"></div>
+        </div>
+      `;
+
+      const pWin = filterWindow(price);
+      const s50 = filterWindow(ms.sma_50 || []);
+      const s200 = filterWindow(ms.sma_200 || []);
+      Plotly.newPlot('ms_sma', [
+        { x: pWin.map(r => r[0]), y: pWin.map(r => r[1]), type: 'scatter', mode: 'lines', name: 'BTC Price', line: { color: '#4ade80', width: 2 } },
+        { x: s50.map(r => r[0]), y: s50.map(r => r[1]), type: 'scatter', mode: 'lines', name: '50D SMA', line: { color: '#22d3ee', width: 1.5 } },
+        { x: s200.map(r => r[0]), y: s200.map(r => r[1]), type: 'scatter', mode: 'lines', name: '200D SMA', line: { color: '#f7931a', width: 1.5 } }
+      ], {
+        title: { text: 'BTC Price vs 50D & 200D SMA', font: { size: 14, color: '#e8ecf3' } },
+        height: 300, paper_bgcolor: '#0e1117', plot_bgcolor: '#0e1117',
+        font: { color: '#e8ecf3', family: 'Inter, sans-serif' },
+        margin: { l: 50, r: 20, t: 50, b: 30 }, hovermode: 'x unified',
+        legend: { orientation: 'h', yanchor: 'bottom', y: 1.02 },
+        xaxis: { gridcolor: '#1e2642', zeroline: false },
+        yaxis: { gridcolor: '#1e2642', zeroline: false }
+      }, { responsive: true, displayModeBar: false });
+
+      plotLine('ms_mayer', ms.mayer_multiple, 'Mayer Multiple (Price / 200D SMA)', '#f7931a');
+      plotLine('ms_rsi', ms.rsi_14, '14-Day RSI', '#a78bfa');
+      plotLine('ms_vol', ms.realized_vol_30d, '30-Day Realized Volatility (Annualized %)', '#fbbf24');
+      plotLine('ms_dd', ms.drawdown_ath_pct, 'Drawdown from ATH (%)', '#f87171');
+    }
+
+    function renderDerivatives() {
+      const el = document.getElementById('tab-derivatives');
+      const d = DATA.derivatives || {};
+      const okx = d.okx || {};
+      const db = d.deribit || {};
+      el.innerHTML = `
+        <div class="kpi-grid kpi-grid-4">
+          <div class="kpi-card"><div class="kpi-label">OKX 8h Funding</div><div class="kpi-value">${okx.funding_rate_pct !== undefined ? okx.funding_rate_pct.toFixed(4) + '%' : '-'}</div><div class="kpi-delta neutral">APR: ${okx.funding_apr_pct !== undefined ? okx.funding_apr_pct.toFixed(2) + '%' : '-'}</div></div>
+          <div class="kpi-card"><div class="kpi-label">OKX Open Interest</div><div class="kpi-value">${fmt(okx.open_interest_usd, 'USD')}</div><div class="kpi-delta neutral">${fmt(okx.open_interest_btc)} BTC</div></div>
+          <div class="kpi-card"><div class="kpi-label">OKX Perp Basis</div><div class="kpi-value">${okx.basis_pct !== null && okx.basis_pct !== undefined ? okx.basis_pct.toFixed(3) + '%' : '-'}</div><div class="kpi-delta neutral">Perp ${fmt(okx.perp_price, 'USD')} vs Idx ${fmt(okx.index_price, 'USD')}</div></div>
+          <div class="kpi-card"><div class="kpi-label">Deribit Perp OI</div><div class="kpi-value">${fmt(db.open_interest_usd, 'USD')}</div><div class="kpi-delta neutral">8h Funding: ${db.funding_8h_pct !== undefined ? db.funding_8h_pct.toFixed(4) + '%' : '-'}</div></div>
+        </div>
+        <div class="chart-grid">
+          <div class="chart-card" id="drv_funding" style="grid-column: 1 / -1;"></div>
+        </div>
+        <div class="caption">Live keyless derivatives snapshot from OKX (BTC-USDT-SWAP) and Deribit (BTC-PERPETUAL).</div>
+      `;
+      const fh = okx.funding_history_pct || [];
+      if (fh.length) {
+        Plotly.newPlot('drv_funding', [{
+          x: fh.map(r => r[0]),
+          y: fh.map(r => r[1]),
+          type: 'bar',
+          marker: { color: fh.map(r => r[1] >= 0 ? '#4ade80' : '#f87171') }
+        }], {
+          title: { text: 'OKX BTC-USDT-SWAP 8h Funding Rate History (%)', font: { size: 14, color: '#e8ecf3' } },
+          height: 340, paper_bgcolor: '#0e1117', plot_bgcolor: '#0e1117',
+          font: { color: '#e8ecf3', family: 'Inter, sans-serif' },
+          margin: { l: 50, r: 20, t: 45, b: 40 },
+          xaxis: { gridcolor: '#1e2642' },
+          yaxis: { gridcolor: '#1e2642', title: '%' }
+        }, { responsive: true, displayModeBar: false });
+      }
+    }
+
+    function renderMacro() {
+      const el = document.getElementById('tab-macro');
+      const m = DATA.macro || {};
+      el.innerHTML = `
+        <div class="kpi-grid kpi-grid-4">
+          ${kpiCard('US Dollar Index (Broad)', m.DTWEXBGS)}
+          ${kpiCard('US 10Y Treasury Yield (%)', m.DGS10)}
+          ${kpiCard('Fed Total Assets ($M)', m.WALCL)}
+          ${kpiCard('10Y Breakeven Inflation (%)', m.T10YIE)}
+        </div>
+        <div class="chart-grid">
+          <div class="chart-card" id="mac_dxy"></div>
+          <div class="chart-card" id="mac_10y"></div>
+          <div class="chart-card" id="mac_fed"></div>
+          <div class="chart-card" id="mac_inf"></div>
+        </div>
+        <div class="caption">Macro data sourced from Federal Reserve Economic Data (FRED) public CSV endpoints.</div>
+      `;
+      plotLine('mac_dxy', m.DTWEXBGS || [], 'US Dollar Index (Broad, DTWEXBGS)', '#60a5fa');
+      plotLine('mac_10y', m.DGS10 || [], 'US 10Y Treasury Yield (%, DGS10)', '#f7931a');
+      plotLine('mac_fed', m.WALCL || [], 'Federal Reserve Total Assets ($M, WALCL)', '#4ade80');
+      plotLine('mac_inf', m.T10YIE || [], '10Y Breakeven Inflation Rate (%, T10YIE)', '#a78bfa');
+    }
+
     function renderSources() {
       const el = document.getElementById('tab-sources');
       const rows = DATA.status_rows.map(r => `
@@ -590,6 +698,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             <li><a href="https://bgeometrics.com/api" target="_blank">BGeometrics</a> - keyless daily API, 7-day delay on market metrics</li>
             <li><a href="https://docs.coinmetrics.io/api-reference" target="_blank">Coin Metrics Community API</a> - keyless v4 timeseries</li>
             <li><a href="https://mempool.space/docs/api/rest" target="_blank">mempool.space API</a> - real-time fees and mining</li>
+            <li><a href="https://fred.stlouisfed.org/" target="_blank">FRED (St. Louis Fed)</a> - keyless macro CSV series</li>
+            <li><a href="https://www.okx.com/docs-v5/en/" target="_blank">OKX</a> &amp; <a href="https://docs.deribit.com/" target="_blank">Deribit</a> - keyless public derivatives snapshots</li>
           </ul>
         </div>
       `;
@@ -634,6 +744,9 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       else if (currentTab === 'hodl') renderHodl();
       else if (currentTab === 'supply') renderSupply();
       else if (currentTab === 'network') renderNetwork();
+      else if (currentTab === 'structure') renderStructure();
+      else if (currentTab === 'derivatives') renderDerivatives();
+      else if (currentTab === 'macro') renderMacro();
       else if (currentTab === 'sources') renderSources();
     }
 
@@ -715,6 +828,49 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         if (rows && rows.length) {
           const [d, v] = rows[rows.length - 1];
           lines.push(`- ${name}: ${fmt(v)} (as of ${d})`);
+        }
+      });
+
+      const ms = DATA.market_structure || {};
+      lines.push(``, `## Market Structure (computed from BTC Price)`);
+      [
+        ['50D SMA', ms.sma_50, 'USD'],
+        ['200D SMA', ms.sma_200, 'USD'],
+        ['Mayer Multiple', ms.mayer_multiple, ''],
+        ['14D RSI', ms.rsi_14, ''],
+        ['30D Realized Vol (%)', ms.realized_vol_30d, ''],
+        ['Drawdown from ATH (%)', ms.drawdown_ath_pct, '']
+      ].forEach(([label, rows, u]) => {
+        if (rows && rows.length) {
+          const [d, v] = rows[rows.length - 1];
+          lines.push(`- ${label}: ${fmt(v, u)} (as of ${d})`);
+        }
+      });
+
+      const drv = DATA.derivatives || {};
+      const okx = drv.okx || {};
+      const db = drv.deribit || {};
+      lines.push(``, `## Derivatives (OKX & Deribit)`);
+      if (okx.funding_rate_pct !== undefined) {
+        lines.push(`- OKX BTC-USDT-SWAP: 8h funding=${okx.funding_rate_pct.toFixed(4)}% (APR=${okx.funding_apr_pct.toFixed(2)}%), OI=${fmt(okx.open_interest_usd, 'USD')} (${fmt(okx.open_interest_btc)} BTC), basis=${okx.basis_pct !== null ? okx.basis_pct.toFixed(3) + '%' : '-'}`);
+      }
+      if (db.open_interest_usd !== undefined) {
+        lines.push(`- Deribit BTC-PERPETUAL: 8h funding=${db.funding_8h_pct.toFixed(4)}%, OI=${fmt(db.open_interest_usd, 'USD')}, basis=${db.basis_pct !== null ? db.basis_pct.toFixed(3) + '%' : '-'}`);
+      }
+
+      const mac = DATA.macro || {};
+      lines.push(``, `## Macro Environment (FRED)`);
+      [
+        ['US Dollar Index (DTWEXBGS)', mac.DTWEXBGS],
+        ['US 10Y Treasury Yield % (DGS10)', mac.DGS10],
+        ['Fed Total Assets $M (WALCL)', mac.WALCL],
+        ['10Y Breakeven Inflation % (T10YIE)', mac.T10YIE]
+      ].forEach(([label, rows]) => {
+        if (rows && rows.length) {
+          const [d, v] = rows[rows.length - 1];
+          const d30 = change30d(rows);
+          const d30Str = d30 === null ? 'n/a' : `${d30 >= 0 ? '+' : ''}${d30.toFixed(1)}%`;
+          lines.push(`- ${label}: ${fmt(v)} (as of ${d}, 30d: ${d30Str})`);
         }
       });
 
@@ -846,6 +1002,30 @@ def build(out_dir: Path = Path("dist")) -> None:
     except Exception as exc:
         add_status("BGeometrics", "Fee market / MVRV cross-check", "ERROR", "-", str(exc)[:140])
 
+    macro: dict[str, src.Series] = {}
+    try:
+        for sid in src.FRED_SERIES:
+            macro[sid] = src.fred_series(sid)
+        fred_as_of = max((rows[-1][0] for rows in macro.values() if rows), default="-")
+        add_status("FRED", "USD index, 10Y yield, Fed assets, 10Y breakeven", "OK", fred_as_of, "Free keyless public CSV")
+    except Exception as exc:
+        add_status("FRED", "USD index, 10Y yield, Fed assets, 10Y breakeven", "ERROR", "-", str(exc)[:140])
+
+    derivatives: dict[str, Any] = {}
+    try:
+        derivatives = src.derivatives_snapshot()
+        add_status(
+            "OKX / Deribit",
+            "Perp funding, open interest, futures basis",
+            "OK",
+            dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+            "Free keyless public REST",
+        )
+    except Exception as exc:
+        add_status("OKX / Deribit", "Perp funding, open interest, futures basis", "ERROR", "-", str(exc)[:140])
+
+    market_structure = src.market_structure(series.get("btc_price_usd", []))
+
     add_status("Glassnode", "MVRV, SOPR, NVT", "NOT USED", "-", "API key required; Light tier is 14 days / 50 calls per day")
     add_status("Checkonchain", "MVRV, SOPR, NVT, HODL charts", "NOT USED", "-", "UI-only; no official CSV/JSON download")
     add_status("Bitcoin Magazine Pro", "HODL waves, cohorts", "NOT USED", "-", "API and CSV require paid Pro plan")
@@ -860,6 +1040,9 @@ def build(out_dir: Path = Path("dist")) -> None:
         "coinmetrics": coinmetrics,
         "mempool": mempool,
         "bgeometrics": bgeometrics,
+        "macro": macro,
+        "derivatives": derivatives,
+        "market_structure": market_structure,
         "status_rows": status_rows,
         "hodl_cohorts": src.HODL_COHORTS,
         "default_metrics": src.DEFAULT_METRICS,
