@@ -289,8 +289,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       <div class="controls">
         <div class="lookback-group" id="lookbackGroup">
           <button class="lookback-btn" data-lookback="90">90 days</button>
-          <button class="lookback-btn active" data-lookback="365">1 year</button>
-          <button class="lookback-btn" data-lookback="1095">3 years</button>
+          <button class="lookback-btn" data-lookback="365">1 year</button>
+          <button class="lookback-btn active" data-lookback="1095">3 years</button>
           <button class="lookback-btn" data-lookback="all">All</button>
         </div>
         <button class="action-btn" id="copyMetricsBtn">Copy metrics for AI</button>
@@ -323,7 +323,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
   <script>
     let DATA = null;
-    let currentLookback = '365';
+    let currentLookback = '1095';
     let currentTab = 'overview';
     let selectedMetrics = [];
 
@@ -427,13 +427,17 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
     function renderMetrics() {
       const el = document.getElementById('tab-metrics');
+      const notes = DATA.metric_notes || {};
       const keys = Object.keys(DATA.series).filter(k => !(DATA.hidden_metrics || []).includes(k));
       const pills = keys.map(k => {
         const title = (DATA.meta[k] && DATA.meta[k].title) || k;
         const active = selectedMetrics.includes(k) ? 'selected' : '';
         return `<span class="metric-pill ${active}" data-key="${k}">${title}</span>`;
       }).join('');
-      const charts = selectedMetrics.map(k => `<div class="chart-card" id="m_${k}"></div>`).join('');
+      const charts = selectedMetrics.map(k => {
+        const caveat = notes[k] && notes[k].footnote ? `<div class="caption">${notes[k].footnote}</div>` : '';
+        return `<div class="chart-card"><div id="m_${k}"></div>${caveat}</div>`;
+      }).join('');
       el.innerHTML = `
         <div class="metric-picker" id="metricPicker">${pills}</div>
         <div class="chart-grid">${charts || '<p class="caption">Select one or more metrics above.</p>'}</div>
@@ -803,8 +807,14 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       const notes = DATA.metric_notes || {};
       const hidden = new Set(DATA.hidden_metrics || []);
       const footnoted = new Set(DATA.footnote_metrics || []);
-      const exportDays = DATA.export_lookback_days;
-      const lookbackLabel = `${exportDays} days`;
+      const activeLookback = currentLookback || String(DATA.export_lookback_days || 1095);
+      const lookbackLabels = {
+        '90': '90 days',
+        '365': '365 days',
+        '1095': '1095 days (3 years)',
+        'all': 'all time'
+      };
+      const lookbackLabel = lookbackLabels[activeLookback] || `${activeLookback} days`;
       const lines = [
         `# Bitcoin On-Chain Metrics Snapshot`,
         `## Flags`,
@@ -815,6 +825,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         `- Primary data as of: ${DATA.as_of}`,
         `- Built at: ${DATA.generated_at}`,
         `- Export lookback window: ${lookbackLabel}`,
+        `- Last daily bar: ${DATA.last_bar_status || 'unknown'}`,
         ``,
         `## Core Metrics (latest, 30d change, and ${lookbackLabel} range)`
       ];
@@ -822,7 +833,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       Object.keys(s).forEach(key => {
         if (hidden.has(key) || footnoted.has(key)) return;
         const rows = s[key] || [];
-        const w = filterWindow(rows, String(exportDays));
+        const w = filterWindow(rows, activeLookback);
         if (!rows.length) return;
         const [lastDate, lastVal] = rows[rows.length - 1];
         const meta = DATA.meta[key] || {};
@@ -974,6 +985,13 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 """
 
 
+def last_bar_status(as_of: str, now_utc: dt.datetime | None = None) -> str:
+    utc_today = (now_utc or dt.datetime.utcnow()).strftime("%Y-%m-%d")
+    if as_of >= utc_today:
+        return "provisional (updates until 00:00 UTC)"
+    return "final"
+
+
 def build(out_dir: Path = Path("dist")) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     status_rows: list[dict[str, str]] = []
@@ -1067,6 +1085,7 @@ def build(out_dir: Path = Path("dist")) -> None:
     payload = {
         "generated_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
         "as_of": as_of,
+        "last_bar_status": last_bar_status(as_of),
         "meta": meta,
         "series": series,
         "overview": overview,
